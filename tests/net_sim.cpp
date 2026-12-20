@@ -188,6 +188,62 @@ void TestLoopbackLag() {
     Check(lag >= 20 && lag <= 30, "loopback: latency=12,jitter=3 on both sides: round trip 20-30 ms", d);
 }
 
+// Deliberately leave both game loops idle for 24 ms. The pump must deliver
+// reliable data and its ACK between frames without invoking an app callback.
+void TestPump() {
+    net::UdpOptions o;
+    o.ioPump = true;
+    net::UdpTransport host(o), guest(o);
+    Check(host.Host(0), "pump: host");
+    auto toHost = guest.Connect("127.0.0.1:" + std::to_string(host.BoundPort()));
+    net::PeerId toGuest = 0;
+    bool connected = false;
+    double until = Seconds() + 3;
+    while ((!connected || !toGuest) && Seconds() < until) {
+        host.Poll([&](const net::Event& e) { if (e.type == net::EventType::Connected) toGuest = e.peer; });
+        guest.Poll([&](const net::Event& e) { if (e.type == net::EventType::Connected) connected = true; });
+        Sleep(1);
+    }
+    Check(toGuest && connected, "pump: connected");
+    if (!toGuest || !connected) return;
+    const auto owner = GetCurrentThreadId();
+    int messages = 0, early = 0;
+    bool valid = true;
+    for (uint8_t i = 0; i < 32; ++i) {
+        const uint8_t payload[] = {i};
+        valid &= guest.Send(toHost, payload, net::Reliability::Reliable);
+        Sleep(24);
+        net::PeerStats stats{};
+        if (guest.GetStats(toHost, stats) && !stats.reliableQueued) ++early;
+        host.Poll([&](const net::Event& e) {
+            if (e.type != net::EventType::Message) return;
+            valid &= GetCurrentThreadId() == owner && e.receivedAt > 0 && e.data.size() == 1 &&
+                     e.data[0] == messages && host.GetStats(e.peer, stats);
+            ++messages;
+        });
+        guest.Poll({});
+    }
+    std::printf("pump: %d/32 reliable ACKs before either next frame, %d callbacks\n", early, messages);
+    Check(early >= 24 && messages == 32 && valid, "pump: ACK before Poll, ordered callbacks on caller");
+    guest.Disconnect(toHost);
+    until = Seconds() + 2;
+    bool closed = false;
+    while (!closed && Seconds() < until) {
+        host.Poll([&](const net::Event& e) {
+            if (e.type == net::EventType::Disconnected) {
+                host.Close();
+                closed = true;
+            }
+        });
+        Sleep(1);
+    }
+    Check(closed && host.Host(0), "pump: close inside callback and reopen");
+    host.Poll({});
+    o.ioPump = false;
+    host.SetOptions(o);
+    host.Close();
+}
+
 }  // namespace
 
 int main() {
@@ -196,6 +252,7 @@ int main() {
     TestLauncher();
     TestWindowArea();
     TestLoopbackLag();
+    TestPump();
     std::printf("%s (%d failure%s)\n", g_failures ? "FAILED" : "OK", g_failures, g_failures == 1 ? "" : "s");
     return g_failures ? 1 : 0;
 }

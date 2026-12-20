@@ -194,6 +194,7 @@ double TimeoutS(const char* key, double def) {
 
 net::UdpOptions UdpOpts() {
     net::UdpOptions o;
+    o.ioPump = core::Config::Get().GetInt("net_udp_pump", 1) != 0;
     o.defaultPort = GetGameInfo().defaultPort;  // "join <ip>" without a port
     o.timeoutS = TimeoutS("net_timeout_s", 4);
     // Test tool (net/net_sim.h): net_sim = latency=12,jitter=3,... delays what we send over UDP (never Steam P2P)

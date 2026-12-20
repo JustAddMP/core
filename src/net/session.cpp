@@ -224,7 +224,11 @@ void Session::Fail(const std::string& reason) {
 
 void Session::Poll() {
     if (state_ == SessionState::Idle || state_ == SessionState::Disconnected) return;
-    transport_.Poll([this](const Event& e) { OnEvent(e); });
+    transport_.Poll([this](const Event& e) {
+        eventQueueS_ = e.receivedAt > 0 ? std::max(0.0, Now() - e.receivedAt) : 0.0;
+        OnEvent(e);
+        eventQueueS_ = 0;
+    });
     if (state_ == SessionState::Idle || state_ == SessionState::Disconnected) return;
     double now = Now();
     if (state_ == SessionState::Reconnecting) {
@@ -441,8 +445,8 @@ void Session::SendPing(double now) {
 void Session::OnPong(ByteReader& r, PlayerInfo* from) {
     const uint32_t t = r.U32();
     if (!r.Ok()) return;
-    const double recvAt = Now();
-    const float rtt = static_cast<float>(NowMs() - t);
+    const double recvAt = Now() - eventQueueS_;
+    const float rtt = std::max(0.0f, static_cast<float>(NowMs() - t) - static_cast<float>(eventQueueS_ * 1000));
     if (from) {
         from->rttMs = from->rttMs <= 0 ? rtt : from->rttMs * 0.8f + rtt * 0.2f;
     } else {
@@ -962,8 +966,10 @@ void Session::HostOnMessage(PeerId peer, ByteReader& r, Reliability ch) {
             ByteWriter w(16);
             w.U8(kPong);
             w.U32(t);
-            w.U64(static_cast<uint64_t>(std::max(0.0, LocalClock()) * 1e6));
+            // Use the midpoint of the time spent waiting for Poll, so it does not bias clock skew.
+            w.U64(static_cast<uint64_t>(std::max(0.0, LocalClock() - eventQueueS_ * 0.5) * 1e6));
             SendRaw(peer, w, Reliability::Unreliable);
+            transport_.Flush();
             break;
         }
         case kPong:
@@ -1195,8 +1201,10 @@ void Session::GuestOnMessage(ByteReader& r) {
             ByteWriter w(16);
             w.U8(kPong);
             w.U32(t);
-            w.U64(static_cast<uint64_t>(std::max(0.0, LocalClock()) * 1e6));
+            // Use the midpoint of the time spent waiting for Poll, so it does not bias clock skew.
+            w.U64(static_cast<uint64_t>(std::max(0.0, LocalClock() - eventQueueS_ * 0.5) * 1e6));
             SendRaw(hostPeer_, w, Reliability::Unreliable);
+            transport_.Flush();
             break;
         }
         case kPong:

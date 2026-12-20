@@ -204,6 +204,8 @@ public:
     // through the host's relay, against SessionTime() here. -1 when unknown (not stamped: the sender's clock was not
     // synced yet; our clock not synced; outside a handler). A message the host sends itself is 0.
     float MessageAgeMs() const { return curAgeMs_; }
+    // Local transport arrival -> session dispatch. Excluded from the clock midpoint calculation.
+    double MessageQueueMs() const { return eventQueueS_ * 1000.0; }
     // Inside an app handler: the message's send stamp (SessionTimeMs() of the sender), valid when MessageAgeMs() >= 0.
     uint32_t MessageStampMs() const { return curStampMs_; }
 
@@ -452,6 +454,7 @@ private:
     bool clockSynced_ = false;
     double clockOffset_ = 0;
     float clockErrMs_ = 0;
+    double eventQueueS_ = 0;
     float curAgeMs_ = -1;  // the app message being handled
     uint32_t curStampMs_ = 0;
 };

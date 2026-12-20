@@ -47,6 +47,7 @@ struct Event {
     DisconnectReason reason;         // Disconnected only
     std::span<const uint8_t> data;   // Message only; valid only during the handler call
     Reliability channel;             // Message only: channel it arrived on
+    double receivedAt = 0;           // local detail::Now() at transport delivery, 0 if unavailable
 };
 
 struct PeerStats {

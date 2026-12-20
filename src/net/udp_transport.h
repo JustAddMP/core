@@ -26,6 +26,9 @@ struct UdpOptions {
     // When a limit above is reached, a new connection evicts the oldest incoming one the session has not marked
     // established (MarkEstablished: handshake done); established players are never evicted.
     uint16_t defaultPort = kDefaultPort;  // Connect("ip") without a port
+    // Service the socket between frames. Events still run exclusively from Poll.
+    // Set before opening. Test callbacks disable the worker so they stay on the caller thread.
+    bool ioPump = false;
     // Test-only network simulation, applied to datagrams this transport SENDS.
     float simLoss = 0.0f;           // 0..1 drop probability
     float simLatencyMs = 0.0f;      // base one-way delay

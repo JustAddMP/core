@@ -572,3 +572,17 @@ Risks:
   not arrive within 2 s.
 - **Flat calls from the render thread.** Steam API calls are internally synchronised. The dll calls `SteamAPI_Init`
   once and `SteamAPI_RunCallbacks` per frame on its own instance only; never `SteamAPI_Shutdown`.
+
+## UDP scheduling
+
+Coop enables `net_udp_pump` by default. Set it to 0 for frame-only polling.
+Standalone transports opt in with `UdpOptions::ioPump`. After the first poll the
+worker reads datagrams in batches of up to 64 and flushes transport ACKs and
+queued writes. A full event queue or a poll gap over 250 ms suspends this work.
+Callbacks and session timers still run on the polling thread. Close joins the worker.
+Test packet hooks use synchronous polling.
+
+During dispatch, `MessageQueueMs()` measures time since the transport enqueued
+the event (zero without a timestamp). This is part of message age. Clock samples
+use the arrival time and the midpoint of the responder's queue interval.
+There is no wire format change.

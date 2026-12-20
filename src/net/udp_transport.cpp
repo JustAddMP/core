@@ -212,6 +212,7 @@ struct PendingEvent {
     DisconnectReason reason;
     Reliability channel;
     std::vector<uint8_t> data;
+    double receivedAt;
 };
 
 struct Delayed {
@@ -238,6 +239,38 @@ struct UdpTransport::Impl {
     std::vector<Delayed> delayed;
     uint64_t simState = 1;
     uint8_t rxbuf[2048] = {};
+
+    // The pump only handles UDP and transport ACKs. Session callbacks, timeouts and
+    // peer policy remain on the Poll thread. Never join the worker with ioMu held.
+    std::mutex ioMu;
+    std::thread ioThread;
+    std::atomic<bool> ioStop{false};
+    void StartIo() {
+        if (ioThread.joinable() || !opt.ioPump || opt.testOnSend || opt.testDrop) return;
+        ioStop = false;
+        ioThread = std::thread([this] {
+            while (!ioStop.load()) {
+                fd_set ready;
+                FD_ZERO(&ready);
+                FD_SET(sock, &ready);
+                timeval timeout{0, 2000};
+                int n = select(0, &ready, nullptr, nullptr, &timeout);
+                if (ioStop.load()) break;
+                std::unique_lock lock(ioMu);
+                if (n < 0 || events.size() >= kMaxEventsPerPoll || Now() - lastPoll.load() > 0.25) {
+                    lock.unlock();
+                    std::this_thread::sleep_for(std::chrono::milliseconds(4));
+                    continue;
+                }
+                if (n > 0) Receive(64);
+                FlushAll();
+            }
+        });
+    }
+    void StopIo() {
+        ioStop = true;
+        if (ioThread.joinable()) ioThread.join();
+    }
 
     // ---- keepalive thread (UdpOptions::keepaliveThreadS) ----
     // It only reads kaPeers (a copy Poll() refreshes under kaMu) and the socket, and only sends.
@@ -465,7 +498,7 @@ struct UdpTransport::Impl {
     }
     void Emit(EventType t, PeerId id, DisconnectReason r = DisconnectReason::None, std::vector<uint8_t> data = {},
               Reliability ch = Reliability::Reliable) {
-        events.push_back({t, id, r, ch, std::move(data)});
+        events.push_back({t, id, r, ch, std::move(data), Now()});
     }
     void Drop(Peer& p, DisconnectReason r) {
         Log(kInfo, "udp: peer %llu (%s) disconnected: %s", static_cast<unsigned long long>(p.id),
@@ -485,9 +518,9 @@ struct UdpTransport::Impl {
     }
 
     // ---- receive ----
-    void Receive() {
+    void Receive(int limit = 4096) {
         if (sock == INVALID_SOCKET) return;
-        for (int guard = 0; guard < 4096 && events.size() < kMaxEventsPerPoll; ++guard) {
+        for (int guard = 0; guard < limit && events.size() < kMaxEventsPerPoll; ++guard) {
             sockaddr_in from{};
             int fl = sizeof(from);
             int n = recvfrom(sock, reinterpret_cast<char*>(rxbuf), sizeof(rxbuf), 0, reinterpret_cast<sockaddr*>(&from),
@@ -951,6 +984,7 @@ struct UdpTransport::Impl {
     }
 
     void CloseAll() {
+        StopIo();
         KaStopThread();  // before the socket goes
         if (sock != INVALID_SOCKET) {
             for (auto& kv : peers)
@@ -976,6 +1010,8 @@ UdpTransport::UdpTransport(const UdpOptions& opt) : impl_(std::make_unique<Impl>
 UdpTransport::~UdpTransport() { Close(); }
 
 void UdpTransport::SetOptions(const UdpOptions& opt) {
+    if (!opt.ioPump || opt.testOnSend || opt.testDrop) impl_->StopIo();
+    std::lock_guard lock(impl_->ioMu);
     impl_->opt = opt;
     impl_->kaInterval = opt.keepaliveThreadS;
     impl_->kaMaxStall = opt.keepaliveMaxStallS;
@@ -985,6 +1021,7 @@ uint16_t UdpTransport::BoundPort() const { return impl_->boundPort; }
 bool UdpTransport::IsHosting() const { return impl_->hosting; }
 
 bool UdpTransport::Host(uint16_t port) {
+    std::lock_guard lock(impl_->ioMu);
     Impl& m = *impl_;
     if (m.sock != INVALID_SOCKET) {
         if (m.hosting) return true;
@@ -998,6 +1035,7 @@ bool UdpTransport::Host(uint16_t port) {
 }
 
 PeerId UdpTransport::Connect(std::string_view address) {
+    std::lock_guard lock(impl_->ioMu);
     Impl& m = *impl_;
     std::string s(address);
     uint16_t port = m.opt.defaultPort;
@@ -1032,6 +1070,7 @@ bool UdpTransport::Send(PeerId id, std::span<const uint8_t> data, Reliability re
 }
 
 bool UdpTransport::SendOnLane(PeerId id, std::span<const uint8_t> data, Reliability rel, uint8_t lane) {
+    std::lock_guard lock(impl_->ioMu);
     Impl& m = *impl_;
     if (lane >= kLanes) lane = 0;
     Peer* p = m.Find(id);
@@ -1087,12 +1126,14 @@ bool UdpTransport::SendOnLane(PeerId id, std::span<const uint8_t> data, Reliabil
 }
 
 void UdpTransport::Flush() {
+    std::lock_guard lock(impl_->ioMu);
     if (impl_->sock != INVALID_SOCKET) impl_->FlushAll();
 }
 
 void UdpTransport::Poll(const EventHandler& handler) {
     Impl& m = *impl_;
     if (m.sock == INVALID_SOCKET) return;
+    std::unique_lock lock(m.ioMu);
     m.ReleaseDelayed();
     m.Receive();
     double now = Now();
@@ -1101,21 +1142,25 @@ void UdpTransport::Poll(const EventHandler& handler) {
 
     std::vector<PendingEvent> evs;
     evs.swap(m.events);
+    lock.unlock();
     for (PendingEvent& e : evs) {
         if (m.sock == INVALID_SOCKET) break;                                  // handler closed us
         if (m.closedLocally.count(e.peer)) continue;                         // we disconnected it meanwhile
-        Event ev{e.type, e.peer, e.reason, std::span<const uint8_t>(e.data.data(), e.data.size()), e.channel};
+        Event ev{e.type, e.peer, e.reason, std::span<const uint8_t>(e.data.data(), e.data.size()), e.channel, e.receivedAt};
         if (handler) handler(ev);
     }
+    lock.lock();
     m.closedLocally.clear();
     if (m.sock != INVALID_SOCKET) {
         m.FlushAll();
         m.KaSnapshot();
         m.KaStart();
+        m.StartIo();
     }
 }
 
 void UdpTransport::Disconnect(PeerId id) {
+    std::lock_guard lock(impl_->ioMu);
     Impl& m = *impl_;
     Peer* p = m.Find(id);
     if (!p) return;
@@ -1130,13 +1175,18 @@ void UdpTransport::Disconnect(PeerId id) {
 void UdpTransport::Close() { impl_->CloseAll(); }
 
 void UdpTransport::MarkEstablished(PeerId id) {
+    std::lock_guard lock(impl_->ioMu);
     if (Peer* p = impl_->Find(id)) p->established = true;
 }
 
-uint64_t UdpTransport::Evictions() const { return impl_->evictions; }
+uint64_t UdpTransport::Evictions() const {
+    std::lock_guard lock(impl_->ioMu);
+    return impl_->evictions;
+}
 uint64_t UdpTransport::KeepalivesSent() const { return impl_->kaSent.load(); }
 
 std::string UdpTransport::PeerAddress(PeerId id) const {
+    std::lock_guard lock(impl_->ioMu);
     auto it = impl_->peers.find(id);
     if (it == impl_->peers.end()) return {};
     char ip[INET_ADDRSTRLEN] = {};
@@ -1145,6 +1195,7 @@ std::string UdpTransport::PeerAddress(PeerId id) const {
 }
 
 bool UdpTransport::GetStats(PeerId id, PeerStats& out) const {
+    std::lock_guard lock(impl_->ioMu);
     auto it = impl_->peers.find(id);
     if (it == impl_->peers.end()) return false;
     out = it->second.stats;
