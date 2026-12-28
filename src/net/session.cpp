@@ -139,6 +139,7 @@ void Session::Reset() {
     reconnectUntil_ = reconnectNextAt_ = 0;
     reconnectOldId_ = kNoPlayer;
     pingSent_ = {};
+    nextPingRecord_ = 0;
     pingBurst_ = 0;
     budgets_.clear();
     clockSamples_ = {};
@@ -379,7 +380,12 @@ bool Session::SendApp(PeerId peer, const ByteWriter& w, Reliability rel, uint16_
         // behind a deferred message of its lane it waits too (lane order), else Bulk waits for the budget
         if (b.laneDeferred[lane] > 0 || (prio == Priority::Bulk && b.tokens < 0)) {
             const auto span = w.Span();
-            b.deferred.push_back({std::vector<uint8_t>(span.begin(), span.end()), appId, lane, prio});
+            // Bound payload and metadata during sustained congestion.
+            if (b.deferred.size() >= 8192 || span.size() > 16 * 1024 * 1024 - b.deferredBytes) {
+                ++traffic_[appId].deferredFull;
+                return false;
+            }
+            b.deferred.push_back({std::vector<uint8_t>(span.begin(), span.end()), appId, lane, prio, b.last});
             b.deferredBytes += span.size();
             ++b.laneDeferred[lane];
             ++traffic_[appId].deferred;
@@ -403,7 +409,9 @@ void Session::ReleaseDeferred(double now) {
             DeferredMsg& m = b.deferred[i];
             if (m.prio == Priority::Bulk && b.tokens < 0) break;
             b.tokens -= static_cast<double>(m.bytes.size()) + 8;
-            if (!transport_.SendOnLane(peer, m.bytes, Reliability::Reliable, m.lane)) ++traffic_[m.appId].sendFailed;
+            auto& traffic = traffic_[m.appId];
+            traffic.maxDeferredMs = std::max(traffic.maxDeferredMs, (now - m.queuedAt) * 1000.0);
+            if (!transport_.SendOnLane(peer, m.bytes, Reliability::Reliable, m.lane)) ++traffic.sendFailed;
             b.deferredBytes -= m.bytes.size();
             --b.laneDeferred[m.lane];
         }
@@ -430,15 +438,18 @@ double Session::SessionTime() const {
 void Session::SendPing(double now) {
     if (pingBurst_ > 0) --pingBurst_;
     const uint32_t stamp = NowMs();
-    pingSent_[stamp % pingSent_.size()] = {stamp, now};
+    auto& record = pingSent_[nextPingRecord_++ % pingSent_.size()];
+    record = {stamp, now, {}};
     ByteWriter w(8);
     w.U8(kPing);
     w.U32(stamp);
     if (state_ == SessionState::Hosting) {
-        for (auto& p : players_)
-            if (p.id != kHostPlayer) SendRaw(p.peer, w, Reliability::Unreliable);
+        for (auto& p : players_) {
+            if (p.id == kHostPlayer) continue;
+            if (SendRaw(p.peer, w, Reliability::Unreliable)) record.pending[p.id] = p.peer;
+        }
     } else if (state_ == SessionState::Connected) {
-        SendRaw(hostPeer_, w, Reliability::Unreliable);
+        if (SendRaw(hostPeer_, w, Reliability::Unreliable)) record.pending[kHostPlayer] = hostPeer_;
     }
 }
 
@@ -447,7 +458,19 @@ void Session::OnPong(ByteReader& r, PlayerInfo* from) {
     const uint32_t t = r.U32();
     if (!r.Ok()) return;
     const double recvAt = Now() - eventQueueS_;
-    const float rtt = std::max(0.0f, static_cast<float>(NowMs() - t) - static_cast<float>(eventQueueS_ * 1000));
+    const auto slot = from ? from->id : kHostPlayer;
+    const auto peer = from ? from->peer : hostPeer_;
+    if (slot >= kMaxPlayers || !peer) return;
+    // Consume one response per peer. Indexing timestamps modulo 16 lost
+    // outstanding pings at regular frame rates.
+    auto sent = std::find_if(pingSent_.begin(), pingSent_.end(), [&](const PingRecord& record) {
+        return record.stamp == t && record.pending[slot] == peer;
+    });
+    if (sent == pingSent_.end()) return;
+    sent->pending[slot] = kInvalidPeer;
+    const double elapsed = recvAt - sent->sentAt;
+    if (elapsed < 0 || elapsed > 5) return;
+    const float rtt = static_cast<float>(elapsed * 1000);
     if (from) {
         from->rttMs = from->rttMs <= 0 ? rtt : from->rttMs * 0.8f + rtt * 0.2f;
     } else {
@@ -456,9 +479,7 @@ void Session::OnPong(ByteReader& r, PlayerInfo* from) {
     }
     if (r.Remaining() < 8 || state_ != SessionState::Connected) return;  // older peer / host: no clock
     const uint64_t remoteUs = r.U64();
-    const auto& sent = pingSent_[t % pingSent_.size()];
-    if (sent.first != t || sent.second <= 0) return;  // not ours, or overwritten
-    ClockSample(sent.second, recvAt, static_cast<double>(remoteUs) / 1e6);
+    ClockSample(sent->sentAt, recvAt, static_cast<double>(remoteUs) / 1e6);
 }
 
 // One NTP-like sample: the host's clock read at the middle of the round trip. The offset of the sample with the
@@ -1034,7 +1055,19 @@ void Session::HostOnMessage(PeerId peer, ByteReader& r, Reliability ch) {
                 ++t.recvMsgs;
                 t.recvBytes += r.Position();
             }
-            if (authorizeApp && !authorizeApp(id, fid, target, payload, rel)) return;
+            if (authorizeApp) {
+                struct Restore {
+                    RequestTiming& active;
+                    RequestTiming prior;
+                    ~Restore() { active = prior; }
+                } restore{request_, request_};
+                request_ = {true, stamped, stamped ? static_cast<int32_t>(SessionTimeMs() - stampMs) : 0,
+                            from->rttMs, MessageQueueMs()};
+                if (!authorizeApp(id, fid, target, payload, rel)) {
+                    ++traffic_[id].policyRejected;
+                    return;
+                }
+            }
             if (target == kHostPlayer || target == kAllPlayers) DispatchApp(id, fid, payload, stamped, stampMs);
             if (target != kHostPlayer) {
                 ByteWriter w = AppHeader(id, fid, target, rel, stamped, stampMs);

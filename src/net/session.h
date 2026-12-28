@@ -118,10 +118,22 @@ struct MsgTraffic {
     uint64_t sendFailed = 0;                     // the transport refused it (too large, queue full, peer gone)
     uint64_t thinned = 0;                        // unreliable copies not sent: over the send budget (priority)
     uint64_t deferred = 0;                       // reliable copies that waited for the send budget (priority)
+    uint64_t deferredFull = 0;                   // refused at the per-peer limit
+    double maxDeferredMs = 0;                    // longest wait for a deferred reliable copy
+    uint64_t policyRejected = 0;                 // incoming copies rejected by the host application
     // Age at arrival (send stamp -> handler, on the session clock) of the received messages that carried a stamp
     uint64_t agedMsgs = 0;
     double ageSumMs = 0;
     float ageMaxMs = 0;
+};
+
+// Valid inside authorizeApp for a remote request. Age is a peer-supplied
+// hint. It cannot establish authority or grant additional rewind.
+struct RequestTiming {
+    bool remote = false, stamped = false;
+    int32_t ageMs = 0;
+    float rttMs = 0;
+    double queuedMs = 0;
 };
 
 // Host: what the rate limits dropped, summed over all guests since Host().
@@ -202,6 +214,7 @@ public:
     // A peer's current effective send budget (bytes/s; 0 = unknown peer or no budget) and deferred bytes waiting.
     double SendBudget(PlayerId player) const;
     size_t DeferredBytes(PlayerId player) const;
+    RequestTiming CurrentRequest() const { return request_; }
 
     // Inside an app handler: how long ago (ms, session clock) the sender sent this message: its send stamp, kept
     // through the host's relay, against SessionTime() here. -1 when unknown (not stamped: the sender's clock was not
@@ -442,6 +455,7 @@ private:
         uint16_t appId;
         uint8_t lane;
         Priority prio;
+        double queuedAt;
     };
     struct PeerBudget {
         bool started = false;
@@ -454,7 +468,13 @@ private:
     PeerBudget& Budget(PeerId peer, double now);
     double lastBudgetLog_ = -1e9;
     // pings and the session clock
-    std::array<std::pair<uint32_t, double>, 16> pingSent_{};  // (wire stamp, exact local send time)
+    struct PingRecord {
+        uint32_t stamp = 0;
+        double sentAt = 0;
+        std::array<PeerId, kMaxPlayers> pending{};
+    };
+    std::array<PingRecord, 16> pingSent_{};
+    size_t nextPingRecord_ = 0;
     int pingBurst_ = 0;                                         // quick pings left (clock sync after a join)
     struct ClockSampleRec {
         double offset = 0, rtt = 0, at = -1;
@@ -465,6 +485,7 @@ private:
     double clockOffset_ = 0;
     float clockErrMs_ = 0;
     double eventQueueS_ = 0;
+    RequestTiming request_;
     float curAgeMs_ = -1;  // the app message being handled
     uint32_t curStampMs_ = 0;
 };

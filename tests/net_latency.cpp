@@ -527,6 +527,17 @@ void TestRelayAge() {
     a.session.Join(addr);
     b.session.Join(addr);
     std::vector<double> atHost, atB;
+    int timed = 0;
+    bool rejected = false;
+    host.session.authorizeApp = [&](uint16_t id, PlayerId from, PlayerId, auto, Reliability) {
+        if (id != kMsgRelay || from == kHostPlayer) return true;
+        const auto timing = host.session.CurrentRequest();
+        if (timing.remote && timing.stamped && timing.rttMs > 0 && timing.ageMs >= 0 && timing.queuedMs >= 0)
+            ++timed;
+        if (rejected) return true;
+        rejected = true;
+        return false;
+    };
     bool hostOwnZero = true;
     int observed = 0;
     b.session.onAppMessage = [&](uint16_t id, PlayerId) { observed += id == kMsgRelay && b.session.MessageAgeMs() >= 0; };
@@ -553,6 +564,9 @@ void TestRelayAge() {
         SpinUntil(Seconds() + 0.0005);
     }
     const double h50 = Pct(atHost, 0.5), b50 = Pct(atB, 0.5);
+    Check(timed > 10 && !host.session.CurrentRequest().remote &&
+          host.session.Traffic().at(kMsgRelay).policyRejected == 1,
+          "policy timing scoped to remote request, rejected report counted", Fmt("%d timed", timed));
     Check(atHost.size() > 10 && atB.size() > 10 && h50 > 8 && h50 < 14 && b50 > 18 && b50 < 26 && hostOwnZero,
           "relay: age covers both hops", Fmt("host p50 %.1f ms, other guest p50 %.1f ms (10 ms per hop)", h50, b50));
     Check(observed > 0 && observed >= static_cast<int>(atB.size()), "onAppMessage: sees every message with its age",
@@ -654,6 +668,14 @@ void TestPriorities() {
           "priorities: bulk reliable deferred, all arrive in lane order",
           Fmt("%zu / %u bulk, %zu / %d on its lane, deferred %llu, %.1f s after the end", bulkR.size(), sentBulkR,
               sameLane.size(), evts, static_cast<unsigned long long>(T(kMsgBulkR).deferred), Seconds() - sendEnd));
+    Check(T(kMsgBulkR).maxDeferredMs > 0 && guest.session.DeferredBytes(kHostPlayer) == 0,
+          "reliable backlog drained and peak delay recorded", Fmt("%.2f ms", T(kMsgBulkR).maxDeferredMs));
+    const std::array<uint8_t, 256> payload{};
+    bool refused = false;
+    for (int i = 0; i < 9000 && !refused; ++i)
+        refused = !guest.session.SendToHost(kMsgBulkR, payload, Reliability::Reliable);
+    Check(refused && T(kMsgBulkR).deferredFull == 1 && guest.session.DeferredBytes(kHostPlayer) <= 8192 * 300,
+          "stalled reliable sender has a bounded backlog and observes refusal");
 }
 
 }  // namespace
