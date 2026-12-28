@@ -53,18 +53,6 @@ const char* ModeName(Mode m) {
     return "?";
 }
 
-// Hello carries this; both sides must match exactly. Derived from GameInfo::modVersion ("1.2.3" -> 10203), so
-// players can connect whenever they run the same release. Bump modVersion when the wire format or sync changes.
-uint32_t BuildNumber() {
-    uint32_t parts[3] = {0, 0, 0};
-    int i = 0;
-    for (const char* s = GetGameInfo().modVersion; *s && i < 3; ++s) {
-        if (*s == '.') ++i;
-        else if (*s >= '0' && *s <= '9') parts[i] = parts[i] * 10 + static_cast<uint32_t>(*s - '0');
-    }
-    return parts[0] * 10000 + parts[1] * 100 + parts[2];
-}
-
 struct State {
     double now = 0;
 
@@ -351,7 +339,7 @@ void UpdateSteamLobbyData() {
 void MakeSession(std::unique_ptr<net::Transport> transport) {
     State& s = S();
     net::SessionConfig cfg;
-    cfg.modBuild = BuildNumber();
+    cfg.modBuild = ModBuildNumber();
     cfg.privateHost = s.privateHost;
     cfg.playerName = PlayerName();
     cfg.playerModel = core::Config::Get().GetString("model");  // character we appear as (alias or spawn profile)
@@ -701,7 +689,7 @@ void TryStart() {
 SessionContext ContextNow() {
     State& s = S();
     SessionContext c;
-    c.build = BuildNumber();
+    c.build = ModBuildNumber();
     c.mode = ModeName(s.mode);
     c.transport = s.net ? s.net->Name() : "";
     c.target = s.mode == Mode::Host ? "" : (s.hostName.empty() ? s.target : s.hostName);

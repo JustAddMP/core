@@ -47,4 +47,16 @@ struct GameInfo {
 
 const GameInfo& GetGameInfo();  // defined by the game repo
 
+// Hello carries this; both sides must match exactly. Derived from GameInfo::modVersion ("1.2.3" -> 10203), so
+// players can connect whenever they run the same release. Bump modVersion when the wire format or sync changes.
+inline uint32_t ModBuildNumber() {
+    uint32_t parts[3] = {0, 0, 0};
+    int i = 0;
+    for (const char* s = GetGameInfo().modVersion; *s && i < 3; ++s) {
+        if (*s == '.') ++i;
+        else if (*s >= '0' && *s <= '9') parts[i] = parts[i] * 10 + static_cast<uint32_t>(*s - '0');
+    }
+    return parts[0] * 10000 + parts[1] * 100 + parts[2];
+}
+
 }  // namespace mc
