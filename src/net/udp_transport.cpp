@@ -376,6 +376,16 @@ struct UdpTransport::Impl {
             Log(kError, "udp: socket() failed: %d", WSAGetLastError());
             return false;
         }
+        // Windows otherwise permits wildcard and loopback sockets to share
+        // the same UDP port, diverting local guests to the wrong session.
+        const BOOL exclusive = TRUE;
+        if (setsockopt(sock, SOL_SOCKET, SO_EXCLUSIVEADDRUSE,
+                       reinterpret_cast<const char*>(&exclusive), sizeof(exclusive)) == SOCKET_ERROR) {
+            Log(kError, "udp: SO_EXCLUSIVEADDRUSE failed: %d", WSAGetLastError());
+            closesocket(sock);
+            sock = INVALID_SOCKET;
+            return false;
+        }
         u_long nb = 1;
         ioctlsocket(sock, FIONBIO, &nb);
         // Do not report ICMP port-unreachable as WSAECONNRESET on recvfrom.

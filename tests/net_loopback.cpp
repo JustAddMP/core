@@ -120,6 +120,26 @@ std::vector<uint8_t> U32Msg(uint32_t v) {
 }
 
 // ---- wire unit check ----
+void TestExclusiveBind() {
+    for (bool localFirst : {false, true}) {
+        UdpOptions first, second;
+        first.loopbackOnly = localFirst;
+        second.loopbackOnly = !localFirst;
+        UdpTransport owner(first), other(second);
+        if (!owner.Host(0) || !owner.BoundPort()) {
+            Check(false, "exclusive bind: ephemeral port allocation");
+            continue;
+        }
+        const uint16_t port = owner.BoundPort();
+        const bool refused = !other.Host(port);
+        Check(refused && !other.IsHosting() && !other.BoundPort() && owner.BoundPort() == port,
+              localFirst ? "loopback owner excludes wildcard listener" : "wildcard owner excludes loopback listener");
+        owner.Close();
+        Check(refused && other.Host(port) && other.BoundPort() == port,
+              "failed bind can retry after owner closes");
+    }
+}
+
 void TestWire() {
     ByteWriter w;
     w.U8(0xAB);
@@ -332,6 +352,8 @@ int main(int argc, char** argv) {
     g_t0 = Seconds();
     SetLogSink(PrintLog);
 
+    TestExclusiveBind();
+    if (argc == 2 && !std::strcmp(argv[1], "--bind-only")) return g_failures ? 1 : 0;
     TestWire();
     TestRateLimits();
     TestThroughput();
