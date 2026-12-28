@@ -284,11 +284,22 @@ void Teardown() {
     s.privateHost = false;
 }
 
+void ResumePrivateHost() {
+    State& s = S();
+    if (s.shutDown || core::compat::CoopDisabled() || !GetGameModule().AutoHost() ||
+        !core::Config::Get().GetBool("auto_host", true)) return;
+    s.mode = Mode::Host;
+    s.privateHost = true;
+    s.started = false;
+}
+
 void Fail(const std::string& why) {
+    const bool wasPrivate = S().privateHost;
     MC_LOG_ERROR("coop: %s", why.c_str());
     SetError(why);
     Notify("CO-OP", why, true);
     Teardown();
+    if (!wasPrivate) ResumePrivateHost();
 }
 
 void LogPlayers() {
@@ -798,7 +809,10 @@ void Coop::Tick(float dt) {
             for (const std::string& line : s.logMon.LogLines()) MC_LOG_INFO("%s", line.c_str());
         s.overlayMon.Sample(*s.session, s.now, 1.0);
     }
-    if (s.teardown) Teardown();
+    if (s.teardown) {
+        Teardown();
+        ResumePrivateHost();
+    }
     SessionLog::Tick(dt);  // session header, summaries, clock samples (dll/session_log.h)
 }
 
@@ -864,7 +878,8 @@ void Coop::Leave() {
     const bool active = s.session || s.mode != Mode::None;
     MC_LOG_INFO("coop: leave requested from the menu");
     StopCurrent();
-    s.started = true;  // stay idle
+    s.started = true;
+    ResumePrivateHost();
     if (active) Notify("CO-OP", "You left the co-op session");
 }
 

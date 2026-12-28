@@ -25,7 +25,21 @@ int main() {
     SessionConfig cfg;
     cfg.gameId = "first";
     Session host(a, cfg), one(b, cfg), two(c, cfg);
-    CHECK(host.Host(0));
+    {
+        UdpTransport local(o), remote(o);
+        SessionConfig solo = cfg;
+        solo.privateHost = true;
+        Session server(local, solo), guest(remote, cfg);
+        CHECK(server.Host(0) && server.IsPrivate());
+        CHECK(guest.Join("127.0.0.1:" + std::to_string(local.BoundPort())));
+        for (int n=0; n<1500 && guest.State()!=SessionState::Disconnected; ++n) {
+            server.Poll();
+            guest.Poll();
+            Sleep(1);
+        }
+        CHECK(guest.State()==SessionState::Disconnected && server.Players().size()==1);
+    }
+    CHECK(host.Host(0) && !host.IsPrivate());
     const auto addr = "127.0.0.1:" + std::to_string(a.BoundPort());
     auto poll = [&] { host.Poll(); one.Poll(); two.Poll(); Sleep(1); };
     for (const char* scope : {"", "second"}) {
