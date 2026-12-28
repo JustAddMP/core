@@ -265,6 +265,9 @@ public:
     bool RetryWithPassword(std::string password);
     // Host: peers that count as invited (Steam lobby members). With invitesSkipPassword they are not challenged.
     std::function<bool(PeerId)> isInvitedPeer;
+    // A dedicated host can require one registered name and password per slot.
+    // Empty results deny access. This always takes precedence over invitations.
+    std::function<std::string(const std::string&)> accountPassword;
 
     // ---- kick / ban (host only; docs/protocol.md "Kick and ban") ----
     // Host: tell player `id` it was kicked (reliable Kicked with `reason`), remove it from the session (the others

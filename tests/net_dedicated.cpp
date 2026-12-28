@@ -12,9 +12,14 @@ int main() {
     host.session.authorizeApp = [](uint16_t id, PlayerId from, PlayerId, auto, Reliability) {
         return from == kHostPlayer && id == Lobby::kMsgState;
     };
+    host.session.accountPassword = [](const std::string& name) {
+        return name.starts_with("Guest") ? "registered" : "";
+    };
     if (!host.Start(0, 2) || !host.Port()) return 2;
     UdpTransport udp;
-    Session client(udp, NativeConfig("Guest"));
+    auto player = NativeConfig("Guest");
+    player.password = "registered";
+    Session client(udp, player);
     Lobby lobby;
     lobby.Attach(client);
     if (!client.Join("127.0.0.1:" + std::to_string(host.Port()))) return 3;
@@ -25,10 +30,22 @@ int main() {
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
     if (!client.IsActive() || client.LocalId() != 1 || !lobby.InGame() || lobby.GameMode() != 2) return 4;
+    for (const char* name : {"Guest", "Unknown"}) {
+        UdpTransport other;
+        player.playerName = name;
+        Session bad(other, player);
+        if (!bad.Join("127.0.0.1:" + std::to_string(host.Port()))) return 8;
+        for (int i=0; i<2000 && bad.State()!=SessionState::Disconnected; ++i) {
+            host.Poll(); client.Poll(); bad.Poll();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        if (bad.State()!=SessionState::Disconnected || host.session.Players().size()!=2) return 9;
+    }
     UdpTransport transports[kMaxPlayers-2];
     std::vector<std::unique_ptr<Session>> guests;
     for (auto& socket : transports) {
-        guests.emplace_back(std::make_unique<Session>(socket, NativeConfig("Extra")));
+        player.playerName = "Guest" + std::to_string(guests.size());
+        guests.emplace_back(std::make_unique<Session>(socket, player));
         if (!guests.back()->Join("127.0.0.1:" + std::to_string(host.Port()))) return 5;
     }
     for (int i = 0; i < 2000; ++i) {

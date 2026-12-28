@@ -596,7 +596,7 @@ void Session::HostOnHello(PeerId peer, ByteReader& r) {
         return;
     }
     const bool invited = isInvitedPeer && isInvitedPeer(peer);
-    if (!cfg_.password.empty() && !(invited && cfg_.invitesSkipPassword)) {
+    if (accountPassword || (!cfg_.password.empty() && !(invited && cfg_.invitesSkipPassword))) {
         if (LockedOut(AttemptKey(peer), Now())) {
             Reject(peer, kRejectTooManyAttempts, "too many attempts, try again later");
             return;
@@ -660,9 +660,18 @@ void Session::HostOnAuth(PeerId peer, ByteReader& r) {
     }
     Pending& pend = pending_[peer];
     uint8_t want[auth::kMacSize];
-    const bool computed = auth::Response(cfg_.password, pend.challenge.data(), want);
+    const auto& secret = accountPassword ? accountPassword(pend.name) : cfg_.password;
+    const bool computed = !secret.empty() && auth::Response(secret, pend.challenge.data(), want);
     if (computed && auth::ConstantTimeEqual(mac, want, sizeof(want))) {
         Log(kInfo, "session: peer %llu passed the password check", static_cast<unsigned long long>(peer));
+        if (accountPassword) {
+            for (const auto& player : players_)
+                if (player.id != kHostPlayer && player.name == pend.name)
+                    return Reject(peer, kRejectFull, "account already connected");
+            for (const auto& held : held_)
+                if (held.info.name == pend.name)
+                    return Reject(peer, kRejectFull, "account reconnect pending");
+        }
         const std::string name = pend.name, model = pend.model;
         HostAdmit(peer, name, model);
         return;
@@ -811,6 +820,7 @@ bool Session::HostTryResume(PeerId peer, const ResumeToken& token, const std::st
     auto match = [&](const ResumeToken& t) { return auth::ConstantTimeEqual(t.data(), token.data(), token.size()); };
     for (size_t i = 0; i < held_.size(); ++i) {
         if (!match(held_[i].secret.token)) continue;
+        if (accountPassword && held_[i].info.name != name) return false;
         Held h = std::move(held_[i]);
         held_.erase(held_.begin() + static_cast<std::ptrdiff_t>(i));
         Log(kInfo, "session: peer %llu has player %u's resume token: giving the held slot back",
@@ -822,6 +832,7 @@ bool Session::HostTryResume(PeerId peer, const ResumeToken& token, const std::st
         if (p.id == kHostPlayer || p.peer == peer) continue;
         auto s = secrets_.find(p.id);
         if (s == secrets_.end() || !match(s->second.token)) continue;
+        if (accountPassword && p.name != name) return false;
         const PeerId old = p.peer;
         const PlayerId id = p.id;
         Log(kInfo,
