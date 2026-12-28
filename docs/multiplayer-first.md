@@ -36,7 +36,7 @@ to disable automatic hosting. This setting leaves game matching enabled.
    rejected input and which snapshots a joining player receives. Release state
    on disconnect and clear the rules object at session end.
 
-The [Mafia DE implementation](https://github.com/JustAddMP/MafiaDE/tree/feat/multiplayer-first)
+The [Mafia DE implementation](https://github.com/JustAddMP/MafiaDE)
 keeps missions, character models, clothing and vehicle behaviour inside its
 own repository. Its host validates accepted updates while the game engine
 continues to simulate the world.
@@ -47,8 +47,18 @@ Run `build.cmd`, then `out\net_private.exe` and `out\net_server.exe`. The
 first test uses a stub module with Steam disabled. The second uses local UDP
 peers to check admission, game separation and filtering before relay.
 
-The [standalone service](https://github.com/JustAddMP/server) shares Core's
-World and supports [SDK](https://github.com/JustAddMP/sdk) clients and
-plugins over a separate local adapter protocol. Native Steam and UDP clients
-require an embedded host. An adapter for a new title must supply the engine
-integration and its game-specific rules.
+## Dedicated hosts
+
+Use `net::Dedicated` from `net/dedicated.h` with `NativeConfig("Server")`
+to host native UDP players without a retail game installation. Install the
+game policy on `session.authorizeApp` before calling `Start(port, mode)`.
+Use `Poll()`, apply game decisions and call `session.Flush()` on one thread.
+Slot zero belongs to the server. The lobby advertises the chosen mode.
+Binding is loopback by default. Enable LAN only on a trusted network.
+Run `out/net_dedicated.exe` to check the native handshake and lobby.
+
+[Mafia DE Free Ride](https://github.com/JustAddMP/MafiaDE/tree/main/standalone)
+implements the game rules and command handlers. Story sessions still need
+an embedded game host. The [server CLI](https://github.com/JustAddMP/server)
+can start a native executable and run [SDK](https://github.com/JustAddMP/sdk)
+plugins. Its generic TCP developer room uses a separate adapter protocol.
