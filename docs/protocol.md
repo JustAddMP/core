@@ -36,7 +36,7 @@ Every transport message starts with a one-byte session message type.
 
 | Id | Name | Dir | Channel | Body |
 |---|---|---|---|---|
-| 0x01 | Hello | G->H | R | u32 magic `0x504F434D` ("MCOP"), u32 protocolVersion, u32 modBuild, str name (<= 32 bytes used), str model; reconnect trailer (optional): u8 1, 16-byte resume token |
+| 0x01 | Hello | G->H | R | u32 magic, u32 protocolVersion, u32 modBuild, [str gameId for scoped sessions], str name (<= 32 bytes used), str model, optional reconnect trailer (u8 1, 16-byte resume token) |
 | 0x02 | Welcome | H->G | R | u8 yourId, u8 maxPlayers, u8 count, count x {u8 id, str name, str model} (includes host and you); trailer: u8 flags (bit0 resumed: your held slot, bit1 a token follows), 16-byte resume token |
 | 0x03 | Reject | H->G | R | u8 code (1 version, 2 full, 3 bad handshake, 4 password required, 5 wrong password, 6 too many attempts, 7 banned), str reason (human readable) |
 | 0x04 | PeerJoined | H->G | R | u8 id, str name |
@@ -50,6 +50,8 @@ Every transport message starts with a one-byte session message type.
 | 0x0C | Kicked | H->G | R | u8 code (1 kicked, 2 kicked and banned), str reason (<= 256, may be empty); see "Kick and ban" |
 | 0x0D | PeerDropped | H->G | R | u8 id, u16 holdS, str reason: player `id` lost his connection, his slot is held `holdS` seconds; see "Reconnect" |
 | 0x10 | App | both | R/U | varint appId, u8 from, u8 target, u8 flags (bit0 = sent reliable, bit1 = stamped), [u32 send stamp: the first sender's `SessionTimeMs()`, if bit1; kept by the host's relay], payload (rest) |
+
+For Hello magic and the optional game ID, see [game matching](multiplayer-first.md#add-a-game).
 
 Handshake: transport connects -> guest sends Hello -> host replies Welcome (and broadcasts PeerJoined to the
 others) or Reject (then drops the connection after 1 s so the Reject is delivered). The host drops connections that
