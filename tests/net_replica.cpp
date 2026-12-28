@@ -59,6 +59,39 @@ replica::Sample S(double t, Vec3 p, Vec3 v, uint32_t bits = 0) {
 }
 
 // ---- replica: track basics ---------------------------------------------------------------------------------------
+void TestBurstRecovery() {
+    playout::PlayoutTuning settings;
+    settings.lowerRate = 0.06;
+    playout::PlayoutClock baseline(settings);
+    settings.recentSamples = 24;
+    playout::PlayoutClock fast(settings);
+    double prev = -1, largestStep = 0;
+    auto sample = [&](int i, double jitter) {
+        const double sent = i / 60.0, arrived = sent + 0.01 + jitter;
+        for (auto* clock : {&baseline, &fast}) {
+            clock->Observe(sent, arrived);
+            clock->Update(arrived);
+        }
+        const double now = fast.RenderTime(arrived);
+        if (prev >= 0) largestStep = std::max(largestStep, prev - now);
+        prev = now;
+    };
+    for (int i = 0; i < 180; ++i) sample(i, 0);
+    const double clean = fast.TargetDelay();
+    sample(180, 0.060);
+    Check(std::abs(fast.TargetDelay() - clean) < 1e-6, "a lone spike does not raise the target");
+    sample(181, 0.060);
+    Check(fast.TargetDelay() > baseline.TargetDelay() + 0.055, "clustered delay detected after two samples",
+          Fmt("target %.1f vs %.1f ms", 1000 * fast.TargetDelay(), 1000 * baseline.TargetDelay()));
+    for (int i = 182; i < 240; ++i) sample(i, 0.060);
+    // Return to baseline over six packets without reversing arrival order.
+    for (int i = 240; i < 246; ++i) sample(i, (245 - i) * 0.01);
+    for (int i = 246; i < 336; ++i) sample(i, 0);
+    Check(fast.Delay() < 0.026 && baseline.Delay() - fast.Delay() > 0.05 && largestStep == 0,
+          "clean tail recovers without moving the render clock backwards",
+          Fmt("delay %.1f vs %.1f ms", 1000 * fast.Delay(), 1000 * baseline.Delay()));
+}
+
 void TestTrackBasics() {
     replica::SnapshotTrack tr;
     Check(tr.Empty() && !tr.At(0).valid, "empty track: invalid output");
@@ -470,6 +503,7 @@ void TestRegions() {
 }  // namespace
 
 int main() {
+    TestBurstRecovery();
     TestTrackBasics();
     TestMatchesGameLayer();
     TestStream();

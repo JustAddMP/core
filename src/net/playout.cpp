@@ -67,6 +67,22 @@ void PlayoutClock::Recompute() {
     const int k = std::clamp(static_cast<int>(std::ceil(t_.percentile * rawCount_)) - 1, 0, rawCount_ - 1);
     std::nth_element(lat.begin(), lat.begin() + k, lat.begin() + rawCount_);
     lateness_ = lat[k];
+    // A long percentile hides the first several packets of a burst and keeps
+    // charging for it long after the route settles. Ignore a lone outlier on
+    // the way up. Require the entire recent window to improve on the way down.
+    if (t_.recentSamples >= 3 && rawCount_ >= t_.recentSamples) {
+        double worst = 0, second = 0;
+        for (int i = 1; i <= t_.recentSamples; ++i) {
+            const double jitter = raw_[(rawNext_ + kRing - i) % kRing] - offset_;
+            if (jitter >= worst) {
+                second = worst;
+                worst = jitter;
+            } else if (jitter > second) {
+                second = jitter;
+            }
+        }
+        lateness_ = std::clamp(lateness_, second, worst);
+    }
     if (static_cast<int>(samples_) < t_.minSamples) {
         target_ = t_.startDelay;
         return;

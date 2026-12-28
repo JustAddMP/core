@@ -37,6 +37,9 @@ struct PlayoutTuning {
     double snapDist = 0.5;       // s: a larger change (new stream, clock jump) is taken at once
     double offsetWindow = 4.0;   // s: the minimum (arrival - stamp) over this long is the offset
     double maxInterval = 0.25;   // s: longer gaps between snapshots are pauses, not the interval
+    // For fast state streams, respond to clustered jitter and retire old bursts
+    // after a clean run. Zero retains the full-window estimate for sparse streams.
+    int recentSamples = 0;
 };
 
 class PlayoutClock {
