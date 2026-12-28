@@ -333,7 +333,7 @@ void UpdateSteamLobbyData() {
     s.lobby.SetData("mc_state", playing ? "playing" : "lobby");
     s.lobby.SetData("mc_mode", mode.c_str());
     s.lobby.SetData("mc_players", players.c_str());
-    s.lobby.SetData("mc_max", std::to_string(net::kMaxPlayers).c_str());
+    s.lobby.SetData("mc_max", std::to_string(net::kDefaultPlayers).c_str());
 }
 
 void MakeSession(std::unique_ptr<net::Transport> transport) {
@@ -652,7 +652,7 @@ void TryStart() {
         };
         if (!s.session->Host(s.port)) return Fail("could not host: " + s.session->LastError());
         MC_LOG_INFO("coop: hosting over %s, UDP port %u", s.net->Name(), s.port);
-        if (steamPart) s.lobby.Create(net::kMaxPlayers);
+        if (steamPart) s.lobby.Create(net::kDefaultPlayers);
         {
             std::string how;
             if (steamPart) how = "Invite friends from the pause menu (CO-OP) or the Steam overlay.";

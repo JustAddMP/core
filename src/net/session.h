@@ -25,7 +25,8 @@ using PlayerId = uint8_t;
 constexpr PlayerId kHostPlayer = 0;
 constexpr PlayerId kNoPlayer = 0xFE;
 constexpr PlayerId kAllPlayers = 0xFF;
-constexpr int kMaxPlayers = 4;
+constexpr int kDefaultPlayers = 4;
+constexpr int kMaxPlayers = 8;
 
 // Send priority of an app message (Session::SetPriority; docs/protocol.md "Send priorities"). Every peer has a send
 // budget (SessionConfig::sendBudgetBytesPerS, lowered while the link shows loss or a growing queue); when it is used
@@ -59,7 +60,7 @@ struct SessionConfig {
     std::string playerModel;  // spawn profile we appear as, sent in Hello ("" = default by player id)
     std::string gameId;  // Empty preserves legacy handshake. Scoped sessions require an exact match.
     std::string modName = "mod";  // for messages ("Both players need the same <modName> version.")
-    int maxPlayers = kMaxPlayers;
+    int maxPlayers = kDefaultPlayers;
     bool privateHost = false;
     double pingIntervalS = 1.0;
     double helloTimeoutS = 5.0;   // host: drop a connection that has not sent Hello

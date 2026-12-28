@@ -20,6 +20,7 @@ class Dedicated {
     static UdpOptions Options(bool lan) {
         UdpOptions options;
         options.loopbackOnly = !lan;
+        options.maxPeersPerAddress = kMaxPlayers;
         return options;
     }
     UdpTransport transport_;

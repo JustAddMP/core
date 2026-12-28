@@ -17,8 +17,10 @@ struct Player {
     std::array<float, 3> position{};
 };
 
-class World {
-    std::array<Player, kMaxPlayers> players_{};
+template<size_t Capacity>
+class BasicWorld {
+    static_assert(Capacity > 0 && Capacity <= kNoPlayer);
+    std::array<Player, Capacity> players_{};
     uint64_t revision_ = 0;
 
 public:
@@ -96,4 +98,5 @@ public:
         return true;
     }
 };
+using World = BasicWorld<kMaxPlayers>;
 }  // namespace mc::net::authority

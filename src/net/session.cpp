@@ -1281,10 +1281,10 @@ void Session::SendHello() {
 
 void Session::GuestOnWelcome(ByteReader& r) {
     PlayerId me = r.U8();
-    r.U8();  // max players
+    const int capacity = r.U8();
     uint8_t n = r.U8();
     std::vector<PlayerInfo> list;
-    bool valid = me != kHostPlayer && me < kMaxPlayers;
+    bool valid = capacity >= 2 && capacity <= kMaxPlayers && n <= capacity && me != kHostPlayer && me < capacity;
     bool haveMe = false, haveHost = false;
     for (int i = 0; i < n && r.Ok(); ++i) {
         PlayerInfo p;
@@ -1292,7 +1292,7 @@ void Session::GuestOnWelcome(ByteReader& r) {
         p.name = CleanName(r.Str(kMaxNameLen * 4));
         p.model = CleanModel(r.Str(kMaxModelLen));
         p.peer = p.id == kHostPlayer ? hostPeer_ : kInvalidPeer;
-        if (p.id >= kMaxPlayers) valid = false;
+        if (p.id >= capacity) valid = false;
         for (const PlayerInfo& q : list)
             if (q.id == p.id) valid = false;
         haveMe |= p.id == me;
@@ -1303,6 +1303,7 @@ void Session::GuestOnWelcome(ByteReader& r) {
         Fail("invalid welcome from host");
         return;
     }
+    cfg_.maxPlayers = capacity;
     // Trailer (an older host sends none): u8 flags, then the resume token if flag 2.
     uint8_t flags = 0;
     if (r.Remaining() >= 1) flags = r.U8();
