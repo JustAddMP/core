@@ -109,7 +109,8 @@ bool NetMonitor::Sample(Session& session, double now, double interval) {
         double out, in, relay, outN, inN;
         uint64_t failed;
         double ageMs;  // mean age at arrival over the interval (-1 none stamped)
-        uint64_t thinned = 0, deferred = 0;
+        uint64_t thinned = 0, deferred = 0, refused = 0, rejected = 0;
+        double peakWaitMs = 0;
     };
     std::vector<Row> rows;
     for (const auto& [id, t] : traffic) {
@@ -126,8 +127,12 @@ bool NetMonitor::Sample(Session& session, double now, double interval) {
         if (aged > 0) r.ageMs = (t.ageSumMs - prev.ageSumMs) / static_cast<double>(aged);
         r.thinned = Delta(t.thinned, prev.thinned);
         r.deferred = Delta(t.deferred, prev.deferred);
+        r.refused = Delta(t.deferredFull, prev.deferredFull);
+        r.rejected = Delta(t.policyRejected, prev.policyRejected);
+        if (t.maxDeferredMs > prev.maxDeferredMs) r.peakWaitMs = t.maxDeferredMs;
         totals_.sendFailed += r.failed;
-        if (r.out > 0 || r.in > 0 || r.relay > 0 || r.failed || r.thinned || r.deferred) rows.push_back(r);
+        if (r.out > 0 || r.in > 0 || r.relay > 0 || r.failed || r.thinned || r.deferred ||
+            r.refused || r.rejected || r.peakWaitMs > 0) rows.push_back(r);
     }
     traffic_ = traffic;
     std::sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) {
@@ -142,6 +147,9 @@ bool NetMonitor::Sample(Session& session, double now, double interval) {
         if (r.ageMs >= 0) msgs += Fmt(", age %.1f ms", r.ageMs);
         if (r.thinned) msgs += Fmt(", thinned %llu", static_cast<unsigned long long>(r.thinned));
         if (r.deferred) msgs += Fmt(", deferred %llu", static_cast<unsigned long long>(r.deferred));
+        if (r.refused) msgs += Fmt(", backlog full %llu", static_cast<unsigned long long>(r.refused));
+        if (r.rejected) msgs += Fmt(", policy rejected %llu", static_cast<unsigned long long>(r.rejected));
+        if (r.peakWaitMs > 0) msgs += Fmt(", peak deferred wait %.1f ms", r.peakWaitMs);
         if (r.failed) msgs += Fmt(", FAILED %llu", static_cast<unsigned long long>(r.failed));
     }
     if (!msgs.empty()) log_.push_back("net: messages: " + msgs);

@@ -610,9 +610,10 @@ void Session::HostOnHello(PeerId peer, ByteReader& r) {
                    std::to_string(build) + ". Both players need the same " + cfg_.modName + " version.");
         return;
     }
-    // A reconnecting guest with a valid token gets his held slot back (no password: the token proves he was admitted).
-    if (hasToken && HostTryResume(peer, token, name, model)) return;
-    if (static_cast<int>(players_.size() + held_.size()) >= cfg_.maxPlayers) {
+    // Shared-password rooms resume by token. Registered users must also
+    // satisfy the current account policy before a held slot is restored.
+    if (hasToken && !accountPassword && HostTryResume(peer, token, name, model)) return;
+    if (!(hasToken && accountPassword) && static_cast<int>(players_.size() + held_.size()) >= cfg_.maxPlayers) {
         Reject(peer, kRejectFull, "the session is full (" + std::to_string(cfg_.maxPlayers) + " players)");
         return;
     }
@@ -629,6 +630,8 @@ void Session::HostOnHello(PeerId peer, ByteReader& r) {
             return;
         }
         pend.awaitingAuth = true;
+        pend.resumeRequested = hasToken && accountPassword;
+        if (pend.resumeRequested) pend.resumeToken = token;
         pend.since = Now();  // the Auth must come within helloTimeoutS
         pend.name = std::move(name);
         pend.model = std::move(model);
@@ -686,6 +689,11 @@ void Session::HostOnAuth(PeerId peer, ByteReader& r) {
     if (computed && auth::ConstantTimeEqual(mac, want, sizeof(want))) {
         Log(kInfo, "session: peer %llu passed the password check", static_cast<unsigned long long>(peer));
         if (accountPassword) {
+            if (pend.resumeRequested) {
+                const auto name = pend.name, model = pend.model;
+                const auto token = pend.resumeToken;
+                if (HostTryResume(peer, token, name, model)) return;
+            }
             for (const auto& player : players_)
                 if (player.id != kHostPlayer && player.name == pend.name)
                     return Reject(peer, kRejectFull, "account already connected");
@@ -749,6 +757,7 @@ void Session::HostAdmit(PeerId peer, const std::string& name, const std::string&
     GuestSecret& sec = secrets_[id];
     sec = GuestSecret{};
     const bool haveToken = auth::SecureRandom(sec.token.data(), sec.token.size());
+    sec.canResume = haveToken;
     if (!haveToken) Log(kWarn, "session: no random bytes for player %u's resume token: he cannot reconnect", id);
     sec.address = transport_.PeerAddress(peer);
     sec.steamId = transport_.PeerSteamId(peer);
@@ -794,6 +803,8 @@ void Session::HostHoldPlayer(PeerId peer, const std::string& reason) {
     if (it == players_.end()) return;
     Held h;
     h.info = *it;
+    budgets_.erase(peer);
+    for (auto& ping : pingSent_) ping.pending[h.info.id] = kInvalidPeer;
     h.info.peer = kInvalidPeer;
     h.until = Now() + cfg_.reconnectHoldS;
     if (auto s = secrets_.find(h.info.id); s != secrets_.end()) h.secret = s->second;
@@ -840,7 +851,7 @@ void Session::HostExpireHolds(double now) {
 bool Session::HostTryResume(PeerId peer, const ResumeToken& token, const std::string& name, const std::string& model) {
     auto match = [&](const ResumeToken& t) { return auth::ConstantTimeEqual(t.data(), token.data(), token.size()); };
     for (size_t i = 0; i < held_.size(); ++i) {
-        if (!match(held_[i].secret.token)) continue;
+        if (!held_[i].secret.canResume || held_[i].until <= Now() || !match(held_[i].secret.token)) continue;
         if (accountPassword && held_[i].info.name != name) return false;
         Held h = std::move(held_[i]);
         held_.erase(held_.begin() + static_cast<std::ptrdiff_t>(i));
@@ -852,7 +863,7 @@ bool Session::HostTryResume(PeerId peer, const ResumeToken& token, const std::st
     for (const PlayerInfo& p : players_) {
         if (p.id == kHostPlayer || p.peer == peer) continue;
         auto s = secrets_.find(p.id);
-        if (s == secrets_.end() || !match(s->second.token)) continue;
+        if (s == secrets_.end() || !s->second.canResume || !match(s->second.token)) continue;
         if (accountPassword && p.name != name) return false;
         const PeerId old = p.peer;
         const PlayerId id = p.id;
@@ -875,6 +886,8 @@ void Session::HostRemovePlayer(PeerId peer, const std::string& reason) {
     if (it == players_.end()) return;
     PlayerInfo info = *it;
     players_.erase(it);
+    budgets_.erase(peer);
+    for (auto& ping : pingSent_) ping.pending[info.id] = kInvalidPeer;
     if (rateLogPending_) LogRateLimits(-1);  // flush what this player had dropped before the id is reused
     limits_.erase(info.id);
     secrets_.erase(info.id);
@@ -1386,6 +1399,16 @@ void Session::GuestStartReconnect(const std::string& reason) {
         cfg_.reconnectWindowS, hasResumeToken_ ? "with our resume token" : "no resume token: as a new player");
     reconnectReason_ = reason;
     reconnectOldId_ = localId_;
+    // The transport can reuse the same handle after reconnect. Never replay
+    // deferred events to a replacement room or reuse an old host clock.
+    budgets_.clear();
+    pingSent_ = {};
+    nextPingRecord_ = 0;
+    clockSamples_ = {};
+    clockNext_ = 0;
+    clockSynced_ = false;
+    clockOffset_ = 0;
+    clockErrMs_ = 0;
     PlayerInfo self;
     if (const PlayerInfo* me = FindPlayer(localId_)) self = *me;
     self.id = localId_;

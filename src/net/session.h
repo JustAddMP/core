@@ -326,6 +326,8 @@ private:
         double kickAt = 0;  // >0: rejected, drop at this time (lets the Reject be delivered)
         // password: Hello accepted, Challenge sent, waiting for Auth
         bool awaitingAuth = false;
+        bool resumeRequested = false;
+        ResumeToken resumeToken{};
         std::array<uint8_t, 32> challenge{};
         std::string name, model;  // from the Hello, used once Auth succeeds
         // delayed Reject (wrong password): sent at rejectAt
@@ -358,6 +360,7 @@ private:
     // Host: a guest's secrets, kept from the admit until he leaves for good.
     struct GuestSecret {
         ResumeToken token{};
+        bool canResume = false;
         std::string address;   // Transport::PeerAddress at admit (for a ban while he is held)
         uint64_t steamId = 0;  // Transport::PeerSteamId at admit
     };

@@ -273,6 +273,8 @@ void TestThroughput() {
     NetMonitor monA, monHost;
     monA.Sample(a.session, Seconds(), 1.0);
     monHost.Sample(host.session, Seconds(), 1.0);
+    host.session.authorizeApp = [](uint16_t id, PlayerId, PlayerId, auto, Reliability) { return id != 302; };
+    a.session.SendToHost(302, {}, Reliability::Reliable);
     const std::vector<uint8_t> state(1000, 0x33), save(47000, 0x44);
     const double t0 = Seconds(), kDur = 2.0;
     int sentStates = 0, sentSaves = 0;
@@ -315,6 +317,7 @@ void TestThroughput() {
     monA.nameOf = [](uint16_t id) { return id == 300 ? "State" : nullptr; };
     std::string lines;
     for (const auto& l : monHost.LogLines()) lines += l + " | ";
+    Check(lines.find("policy rejected 1") != std::string::npos, "monitor identifies host policy rejections");
     for (const auto& l : monHost.LogLines()) named |= l.find("0x012c") != std::string::npos;
     Check(reportA && reportH && monA.Last().outBytesPerS > 300 * 1024 && monHost.Last().outBytesPerS > 300 * 1024 &&
               named,

@@ -488,6 +488,46 @@ int main(int argc, char** argv) {
               "4 players: guest -> guest and broadcasts flow again after both reconnects");
     }
 
+    // A reserved slot still requires a valid account at the time of resume.
+    for (bool revoke : {false, true}) {
+        auto config = Cfg("Host");
+        config.maxPlayers = 2;
+        auto host = MakeHost(config);
+        bool registered = true;
+        int checks = 0;
+        host->session.accountPassword = [&](const std::string& name) -> std::string {
+            ++checks;
+            return registered && name == "Alice" ? "local-fixture" : "";
+        };
+        auto cfg = Cfg("Alice");
+        cfg.password = "local-fixture";
+        auto guest = MakeGuest("Alice", cfg);
+        Nodes pair{host.get(), guest.get()};
+        if (!Join(*host, *guest) || !Pump(pair, 2, [&] { return guest->session.ClockSynced(); })) {
+            Check(false, "registered account: initial join and clock sync");
+            continue;
+        }
+        const auto id = guest->session.LocalId();
+        const auto generation = host->session.FindPlayer(id)->joinSeq;
+        guest->Block(true);
+        const bool lost = Pump(pair, 5, [&] {
+            return guest->session.IsReconnecting() && host->Dropped(id);
+        });
+        Check(lost && !guest->session.ClockSynced(), "lost transport discards the previous host clock");
+        registered = !revoke;
+        guest->Block(false);
+        Pump(pair, 6, [&] { return guest->reconnects || !guest->disconnectReason.empty(); });
+        if (revoke) {
+            Check(checks == 2 && !guest->reconnects && guest->session.LastReject() == RejectReason::WrongPassword &&
+                  !host->session.FindPlayer(id) && host->session.DroppedPlayers().size() == 1,
+                  "removed account cannot recover a held slot");
+        } else {
+            const auto* back = host->session.FindPlayer(id);
+            Check(checks == 2 && guest->lastSameSlot && back && back->joinSeq > generation &&
+                  host->session.DroppedPlayers().empty(), "valid account recovers a full room with a fresh generation");
+            Check(Pump(pair, 2, [&] { return guest->session.ClockSynced(); }), "fresh sync after account recovery");
+        }
+    }
     std::printf("\n%s: %d failure(s)\n", g_failures ? "FAILED" : "ALL PASSED", g_failures);
     return g_failures ? 1 : 0;
 }

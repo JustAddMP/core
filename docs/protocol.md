@@ -158,6 +158,10 @@ Measuring what a session really sends (core 0.6):
 
 - `Session::Traffic()`: per app message id, messages and bytes sent (one count per destination peer; session header +
   payload), received from the network, relayed by the host, and sends the transport refused (`MsgTraffic`).
+- During a remote `authorizeApp` call, `Session::CurrentRequest()` supplies the host's RTT estimate,
+  dispatch queue wait and optional signed age in milliseconds. The remote sender supplies the timestamp.
+  Treat it as a hint for rejecting stale input. Base rewind limits on server measurements.
+- `NetMonitor` reports policy rejections, full deferred queues and new peak wait times per message ID.
 - `PeerStats::reliableQueued` (UDP): reliable units (<= 1100 bytes each) not yet acknowledged: the reliable backlog.
 - `net::NetMonitor` (src/net/net_monitor.h) turns both, plus `PeerStats` (rtt, loss, bytes, packets, resends) and
   `RateLimits()`, into rates over an interval. The dll logs a report every `net_log_interval` seconds (default 5,
@@ -233,7 +237,7 @@ host                                         lost guest                         
                                                attempt at most reconnectAttemptS (8 s)
   <------- Hello{..., 1, resume token}         (UDP: a fresh socket, so a new source port)
   token matches the held slot (constant-time
-  compare): password and "full" checks skipped
+  compare), account challenge if configured
   Welcome{same id, flags resumed|token, a new token} ->  state Connected, onReconnected(true)
   PeerJoined{id, name, model} ---------------------------------------------------->  onPlayerResumed (else
   onPlayerResumed (else onPlayerJoined)                                                  onPlayerJoined)
@@ -249,9 +253,11 @@ host                                         lost guest                         
   drop that player's puppet; `GameModule::OnPlayerDropped`, default `OnPlayerLeft`) and appears in
   `Session::DroppedPlayers()` (host: its holds; guests: what PeerDropped announced, with the seconds left).
 - Resume token: 16 random bytes (BCryptGenRandom) per admit, in the Welcome trailer; a new one on every admit and
-  resume, forgotten when the player leaves for good. It is the only proof of a slot, so a resume skips the password
-  (the guest was admitted already). Bans still apply (checked before the token). Plaintext like the rest of the
-  session, so it keeps strangers out, not a determined eavesdropper. Never logged.
+  resume, forgotten when the player leaves for good. A shared-password session accepts the token for a held slot.
+  With `accountPassword`, the same account must pass a fresh challenge before a resume, including in a full room.
+  Bans still apply. Tokens travel in plaintext, so use trusted networks and keep them out of logs.
+- On connection loss the client discards the previous clock estimate, outstanding pings and deferred sends.
+  On return it synchronizes the clock again. Rebuild application state using the new roster and join sequence.
 - `PlayerInfo::joinSeq` counts entries into `Players()` on each side (every join and resume gets a larger number).
   Games that diff `Players()` to find newcomers (and send them the world) key by `(id, joinSeq)`, so a player who
   dropped and came back between two of their ticks is still seen as new; `net::Lobby` does too.
@@ -327,6 +333,8 @@ A reliable message behind a deferred one of its lane waits behind it, whatever i
 The debt is capped at one second of budget. `MsgTraffic::thinned / deferred` count it per message id; NetMonitor
 prints `thinned N` / `deferred N` per message and `net: send budget to <player>: N KB/s (link congested), N bytes
 deferred` while it is below the setting. Host relay copies go through the budget of the peer they go to.
+Each peer can queue up to 8,192 deferred messages or 16 MiB of deferred payload. Reaching either limit
+refuses the next deferred copy. Check the send result and `MsgTraffic::deferredFull` before retrying.
 Measured (`net_latency`, 64 KiB/s budget, 3 s at ~450 KB/s demand): critical states 180/180 at once (p95 0.1 ms),
 normal events 18/18 at once, bulk states thinned 895/900, 90 bulk reliable messages all delivered in order (the
 last 3.9 s after the burst), the normal messages on their lane in order behind them.
