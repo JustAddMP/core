@@ -22,10 +22,23 @@ int main() {
     UdpOptions o;
     o.loopbackOnly = true;
     UdpTransport a(o), b(o), c(o);
-    Session host(a, {}), one(b, {}), two(c, {});
+    SessionConfig cfg;
+    cfg.gameId = "first";
+    Session host(a, cfg), one(b, cfg), two(c, cfg);
     CHECK(host.Host(0));
     const auto addr = "127.0.0.1:" + std::to_string(a.BoundPort());
     auto poll = [&] { host.Poll(); one.Poll(); two.Poll(); Sleep(1); };
+    for (const char* scope : {"", "second"}) {
+        UdpTransport other(o);
+        cfg.gameId = scope;
+        Session wrong(other, cfg);
+        CHECK(wrong.Join(addr));
+        for (int n=0; n<1500 && wrong.State()!=SessionState::Disconnected; ++n) {
+            poll();
+            wrong.Poll();
+        }
+        CHECK(wrong.State()==SessionState::Disconnected && host.Players().size()==1);
+    }
     CHECK(one.Join(addr));
     for (int n=0; n<1500 && !one.IsActive(); ++n) poll();
     CHECK(one.IsActive() && two.Join(addr));

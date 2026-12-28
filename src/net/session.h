@@ -57,8 +57,10 @@ struct SessionConfig {
     uint32_t modBuild = 0;
     std::string playerName = "Player";
     std::string playerModel;  // spawn profile we appear as, sent in Hello ("" = default by player id)
+    std::string gameId;  // Empty preserves legacy handshake. Scoped sessions require an exact match.
     std::string modName = "mod";  // for messages ("Both players need the same <modName> version.")
     int maxPlayers = kMaxPlayers;
+    bool privateHost = false;
     double pingIntervalS = 1.0;
     double helloTimeoutS = 5.0;   // host: drop a connection that has not sent Hello
     double welcomeTimeoutS = 10.0; // guest: give up if no Welcome/Reject
@@ -223,6 +225,7 @@ public:
 
     // ---- state ----
     SessionState State() const { return state_; }
+    bool IsPrivate() const { return IsHost() && cfg_.privateHost; }
     bool IsHost() const { return state_ == SessionState::Hosting; }
     bool IsActive() const { return state_ == SessionState::Hosting || state_ == SessionState::Connected; }
     // ---- reconnect (docs/protocol.md "Reconnect") ----

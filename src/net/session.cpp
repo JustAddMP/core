@@ -14,6 +14,7 @@ using namespace detail;
 
 namespace {
 
+constexpr uint32_t kGameHelloMagic = 0x504D414A;  // "JAMP"
 constexpr uint32_t kHelloMagic = 0x504F434D;  // "MCOP"
 constexpr size_t kMaxNameLen = 32;
 constexpr size_t kMaxChatLen = 256;
@@ -109,7 +110,7 @@ uint32_t NowMs() { return static_cast<uint32_t>(Now() * 1000.0); }
 }  // namespace
 
 Session::Session(Transport& transport, SessionConfig cfg) : transport_(transport), cfg_(std::move(cfg)) {
-    cfg_.maxPlayers = std::clamp(cfg_.maxPlayers, 2, kMaxPlayers);
+    cfg_.maxPlayers = cfg_.privateHost ? 1 : std::clamp(cfg_.maxPlayers, 2, kMaxPlayers);
     cfg_.playerName = CleanName(cfg_.playerName);
 }
 
@@ -562,9 +563,14 @@ void Session::HostOnHello(PeerId peer, ByteReader& r) {
     uint32_t magic = r.U32();
     uint32_t proto = r.U32();
     uint32_t build = r.U32();
+    const bool scoped = !cfg_.gameId.empty();
+    if (magic != (scoped ? kGameHelloMagic : kHelloMagic) || (scoped && r.Str(128) != cfg_.gameId)) {
+        Reject(peer, kRejectBadHello, "incompatible game or handshake");
+        return;
+    }
     std::string name = r.Str(256);
     std::string model = r.Str(kMaxModelLen);
-    if (!r.Ok() || magic != kHelloMagic) {
+    if (!r.Ok()) {
         Reject(peer, kRejectBadHello, "invalid handshake");
         return;
     }
@@ -1255,9 +1261,10 @@ void Session::GuestOnMessage(ByteReader& r) {
 void Session::SendHello() {
     ByteWriter w(96);
     w.U8(kHello);
-    w.U32(kHelloMagic);
+    w.U32(cfg_.gameId.empty() ? kHelloMagic : kGameHelloMagic);
     w.U32(cfg_.protocolVersion);
     w.U32(cfg_.modBuild);
+    if (!cfg_.gameId.empty()) w.Str(cfg_.gameId);
     w.Str(cfg_.playerName);
     w.Str(CleanModel(cfg_.playerModel));
     const bool resume = state_ == SessionState::Reconnecting && hasResumeToken_;

@@ -341,9 +341,11 @@ void MakeSession(std::unique_ptr<net::Transport> transport) {
     State& s = S();
     net::SessionConfig cfg;
     cfg.modBuild = BuildNumber();
+    cfg.privateHost = s.privateHost;
     cfg.playerName = PlayerName();
     cfg.playerModel = core::Config::Get().GetString("model");  // character we appear as (alias or spawn profile)
     cfg.modName = GetGameInfo().modName;
+    if (GetGameModule().AutoHost()) cfg.gameId = cfg.modName;
     cfg.password = s.mode == Mode::Host ? s.password : s.joinPassword;
     cfg.invitesSkipPassword = !s.requireInvitePassword;
     cfg.relayBytesPerS = BudgetBytesPerS();
