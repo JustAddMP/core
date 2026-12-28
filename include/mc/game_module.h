@@ -56,6 +56,7 @@ struct LobbyMode {
 class GameModule {
 public:
     virtual ~GameModule() = default;
+    virtual bool AutoHost() const { return false; }  // opt in to a private server at startup
 
     // Init thread, once: after core::hook::Init, before core waits for the game window. Install the game's hooks
     // here. A feature that cannot work on this exe reports to core::compat (a required one disables co-op).

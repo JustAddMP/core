@@ -28,6 +28,7 @@ struct UdpOptions {
     uint16_t defaultPort = kDefaultPort;  // Connect("ip") without a port
     // Service the socket between frames. Events still run exclusively from Poll.
     // Set before opening. Test callbacks disable the worker so they stay on the caller thread.
+    bool loopbackOnly = false;  // bind to 127.0.0.1 instead of all interfaces
     bool ioPump = false;
     // Test-only network simulation, applied to datagrams this transport SENDS.
     float simLoss = 0.0f;           // 0..1 drop probability

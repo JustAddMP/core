@@ -387,7 +387,7 @@ struct UdpTransport::Impl {
         setsockopt(sock, SOL_SOCKET, SO_SNDBUF, reinterpret_cast<const char*>(&buf), sizeof(buf));
         sockaddr_in a{};
         a.sin_family = AF_INET;
-        a.sin_addr.s_addr = htonl(INADDR_ANY);
+        a.sin_addr.s_addr = htonl(opt.loopbackOnly ? INADDR_LOOPBACK : INADDR_ANY);
         a.sin_port = htons(port);
         if (bind(sock, reinterpret_cast<sockaddr*>(&a), sizeof(a)) != 0) {
             Log(kError, "udp: bind(%u) failed: %d", port, WSAGetLastError());

@@ -70,6 +70,7 @@ struct State {
 
     // configuration
     Mode mode = Mode::None;
+    bool privateHost = false;
     bool started = false;
     std::string address;    // JoinUdp
     uint64_t lobbyId = 0;   // JoinLobby
@@ -280,6 +281,7 @@ void Teardown() {
     if (s.steam == SteamState::Ready && s.lobby.GetState() != net::SteamLobby::State::Idle) s.lobby.Leave();
     if (s.mode != Mode::None) MC_LOG_INFO("coop: back to idle");
     s.mode = Mode::None;
+    s.privateHost = false;
 }
 
 void Fail(const std::string& why) {
@@ -475,6 +477,7 @@ bool Blocked() {
 void StartLobbyJoin(uint64_t lobbyId) {
     State& s = S();
     if (Blocked()) return;
+    s.privateHost = false;
     s.mode = Mode::JoinLobby;
     s.lobbyId = lobbyId;
     s.started = true;
@@ -612,6 +615,17 @@ void TryStart() {
     case Mode::None:
         break;
     case Mode::Host: {
+        if (s.privateHost) {
+            auto opt = UdpOpts();
+            opt.loopbackOnly = true;
+            auto local = std::make_unique<net::UdpTransport>(opt);
+            const auto* udp = local.get();
+            MakeSession(std::move(local));
+            if (!s.session->Host(0)) return Fail("private server: " + s.session->LastError());
+            s.started = true;
+            MC_LOG_INFO("coop: private server on 127.0.0.1:%u", udp->BoundPort());
+            break;
+        }
         const bool wantSteam = s.transport != "udp";
         if (steamPending && (wantSteam || s.name.empty())) return;  // wait for Steam (persona name / lobby)
         s.started = true;
@@ -678,7 +692,7 @@ SessionContext ContextNow() {
     c.mode = ModeName(s.mode);
     c.transport = s.net ? s.net->Name() : "";
     c.target = s.mode == Mode::Host ? "" : (s.hostName.empty() ? s.target : s.hostName);
-    c.udpPort = s.mode == Mode::Host && s.transport != "steam" ? s.port : 0;
+    c.udpPort = !s.privateHost && s.mode == Mode::Host && s.transport != "steam" ? s.port : 0;
     c.lanAddress = s.localAddress;
     c.steamReady = s.steam == SteamState::Ready;
     c.steamId = s.steamId;
@@ -736,6 +750,9 @@ void Coop::Init() {
         s.address = join;
     } else if (cfg.GetBool("host")) {
         s.mode = Mode::Host;
+    } else if (GetGameModule().AutoHost() && cfg.GetBool("auto_host", true)) {
+        s.mode = Mode::Host;
+        s.privateHost = true;
     }
     const bool launchName = !s.name.empty() && s.name != cfg.GetFileString("name");
     MC_LOG_INFO("coop: mode %s%s%s, transport %s, name '%s'%s", ModeName(s.mode), s.address.empty() ? "" : " ",
@@ -834,6 +851,7 @@ void Coop::JoinLobby(uint64_t lobbyId) {
     State& s = S();
     MC_LOG_INFO("coop: join Steam lobby %llu requested", static_cast<unsigned long long>(lobbyId));
     StopCurrent();
+    s.privateHost = false;
     s.mode = Mode::JoinLobby;
     s.lobbyId = lobbyId;
     s.started = false;
@@ -1086,6 +1104,9 @@ Coop::Info Coop::GetInfo() {
     info.lastAddress = s.lastAddress;
     info.localAddress = LocalAddress();
     info.target = s.target;
+    // The multiplayer menu controls public hosting and joining. A private solo
+    // server can be replaced through the same actions as an idle session.
+    if (s.privateHost && (!s.session || s.session->Players().size() <= 1)) return info;
     if (s.session) {
         const net::Session& session = *s.session;
         switch (session.State()) {
