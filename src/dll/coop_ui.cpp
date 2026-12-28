@@ -751,8 +751,9 @@ void RunPrompt(prompts::Do d) {
 void HandleInput(float dt) {
     UiState& u = U();
     ui_input::Event e;
-    while (ui_input::PopEvent(&e)) {
-        if (u.panel == Panel::None) continue;
+    // A game command line can own capture between frames. Leave its queued
+    // characters and submit key alone when the co-op panel is closed.
+    while (u.panel != Panel::None && ui_input::PopEvent(&e)) {
         switch (e.type) {
         case ui_input::Event::Key:
             switch (e.code) {
