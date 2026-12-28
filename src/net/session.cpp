@@ -1017,6 +1017,7 @@ void Session::HostOnMessage(PeerId peer, ByteReader& r, Reliability ch) {
                 ++t.recvMsgs;
                 t.recvBytes += r.Position();
             }
+            if (authorizeApp && !authorizeApp(id, fid, target, payload, rel)) return;
             if (target == kHostPlayer || target == kAllPlayers) DispatchApp(id, fid, payload, stamped, stampMs);
             if (target != kHostPlayer) {
                 ByteWriter w = AppHeader(id, fid, target, rel, stamped, stampMs);
@@ -1465,6 +1466,7 @@ ByteWriter Session::AppHeader(uint16_t id, PlayerId from, PlayerId target, Relia
 
 bool Session::SendToHost(uint16_t msgId, std::span<const uint8_t> payload, Reliability rel) {
     if (state_ == SessionState::Hosting) {
+        if (authorizeApp && !authorizeApp(msgId, localId_, kHostPlayer, payload, rel)) return false;
         DispatchApp(msgId, kHostPlayer, payload);
         return true;
     }
@@ -1478,6 +1480,7 @@ bool Session::SendToHost(uint16_t msgId, std::span<const uint8_t> payload, Relia
 
 bool Session::Broadcast(uint16_t msgId, std::span<const uint8_t> payload, Reliability rel) {
     if (!IsActive()) return false;
+    if (IsHost() && authorizeApp && !authorizeApp(msgId, localId_, kAllPlayers, payload, rel)) return false;
     ByteWriter w = AppHeader(msgId, localId_, kAllPlayers, rel);
     w.Bytes(payload);
     if (state_ == SessionState::Hosting) {
@@ -1492,6 +1495,7 @@ bool Session::Broadcast(uint16_t msgId, std::span<const uint8_t> payload, Reliab
 
 bool Session::SendTo(PlayerId player, uint16_t msgId, std::span<const uint8_t> payload, Reliability rel) {
     if (!IsActive()) return false;
+    if (IsHost() && authorizeApp && !authorizeApp(msgId, localId_, player, payload, rel)) return false;
     if (player == localId_) {
         DispatchApp(msgId, localId_, payload);
         return true;

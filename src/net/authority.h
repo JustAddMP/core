@@ -19,6 +19,7 @@
 
 #include "net/remote_motion.h"
 #include "net/session.h"
+#include "net/server_world.h"
 #include "net/wire.h"
 
 namespace mc::net::authority {

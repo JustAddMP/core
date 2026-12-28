@@ -283,6 +283,9 @@ public:
     std::function<void(const PlayerInfo&, const std::string& reason)> onPlayerLeft;
     std::function<void(PlayerId from, const std::string& text)> onChat;
     std::function<void(const std::string& reason)> onDisconnected;  // guest: lost/rejected/kicked; host: never
+    // Host thread, after sender authentication and budget checks, before dispatch or relay.
+    // False rejects the entire message. Do not close the session inside the policy.
+    std::function<bool(uint16_t, PlayerId, PlayerId, std::span<const uint8_t>, Reliability)> authorizeApp;
     // Every app message from another player right before its handler (also without one); MessageAgeMs() is valid
     // inside. For per-message statistics (e.g. a game's latency trace).
     std::function<void(uint16_t msgId, PlayerId from)> onAppMessage;
