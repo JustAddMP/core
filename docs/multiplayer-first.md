@@ -57,6 +57,24 @@ Slot zero belongs to the server. The lobby advertises the chosen mode.
 Binding is loopback by default. Enable LAN only on a trusted network.
 Run `out/net_dedicated.exe` to check the native handshake and lobby.
 
+Sessions default to four slots. Set `SessionConfig::maxPlayers` before host
+creation for up to eight, including the authority. Increase the per-address
+limit when testing multiple guests on one machine. Check each game's
+slot-indexed data structures before opting in. The generic standalone TCP
+worker uses `authority::BasicWorld<16>` independently of the native cap.
+
+The optional `Session::accountPassword` callback requires a registered name
+and its session password. Returning an empty string refuses access. Duplicate
+logins are refused, including while a reconnect slot is held. Leave this
+callback unset to retain normal shared-password behaviour.
+
+Use `net::Discovery` after the session has bound its UDP port. Call
+`Open` with the public room metadata and poll it on the session thread.
+Loopback and private IPv4 clients may send `JAMP/1?` to UDP 27962. The
+reply includes v, game, name, port, capacity, version, mode and players.
+Only one process can bind that query port per interface. A bind failure
+leaves direct connections available.
+
 [Mafia DE Free Ride](https://github.com/JustAddMP/MafiaDE/tree/main/standalone)
 implements the game rules and command handlers. Story sessions still need
 an embedded game host. The [server CLI](https://github.com/JustAddMP/server)
